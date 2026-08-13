@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mouth-Catcher: Vertebrate Kingdom</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Prompt for Thai language -->
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;800&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Face Mesh & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+    <!-- Custom CSS Configuration -->
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            overflow: hidden;
+            background: #0f172a; /* Fallback background */
+            touch-action: none; /* Prevent scrolling on touch */
+        }
+
+        /* Glassmorphism utilities */
+        .glass {
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+        }
+        
+        .glass-dark {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Animations */
+        @keyframes float {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+        }
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes pop {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* Canvas container */
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+        }
+
+        /* Video element must be mirrored */
+        #webcam-video {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror camera */
+            opacity: 0.4; /* Dim video to make game elements pop */
+            z-index: 1;
+        }
+
+        #game-canvas {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: auto;
+        }
+
+        /* UI Overlays */
+        #ui-layer {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* Let clicks pass through to canvas for fallback */
+        }
+
+        .interactive {
+            pointer-events: auto;
+        }
+
+        /* Beautiful Text Stroke */
+        .text-stroke {
+            -webkit-text-stroke: 1px rgba(255,255,255,0.5);
+            text-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <div id="game-container">
+        <!-- Camera Video Feed (Hidden visually but used for processing) -->
+        <video id="webcam-video" autoplay playsinline></video>
+        
+        <!-- Main Game Canvas -->
+        <canvas id="game-canvas"></canvas>
+
+        <!-- UI Layer -->
+        <div id="ui-layer" class="flex flex-col justify-between p-4 sm:p-6 w-full h-full max-w-5xl mx-auto">
+            
+            <!-- Top HUD (Heads Up Display) -->
+            <div id="hud-top" class="flex justify-between items-start hidden">
+                <!-- Score & Combo -->
+                <div class="glass rounded-2xl p-4 flex flex-col gap-1 interactive">
+                    <div class="text-sm text-gray-200 font-semibold uppercase tracking-wider">คะแนนรวม</div>
+                    <div class="text-3xl font-bold text-yellow-400 drop-shadow-md" id="score-display">0</div>
+                    <div id="combo-display" class="text-sm font-bold text-green-400 opacity-0 transition-opacity duration-300">Combo x1</div>
+                </div>
+
+                <!-- Level Info -->
+                <div class="glass rounded-2xl p-4 flex flex-col items-center interactive min-w-[200px]">
+                    <div class="text-sm text-gray-200 font-semibold uppercase tracking-wider" id="level-title">Level 1: กลุ่มปลา</div>
+                    <div class="text-xl font-bold text-cyan-300 mt-1 text-center" id="target-trait">หาสัตว์ที่มีครีบและหายใจด้วยเหงือก</div>
+                    <div class="w-full bg-gray-700 rounded-full h-2.5 mt-3 overflow-hidden">
+                        <div id="progress-bar" class="bg-gradient-to-r from-cyan-400 to-blue-500 h-2.5 rounded-full" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- Debug/Status (FPS & Camera) -->
+                <div class="glass rounded-2xl p-3 flex flex-col items-end text-xs text-gray-300 interactive">
+                    <div id="fps-counter">FPS: 0</div>
+                    <div id="camera-status" class="text-yellow-400 mt-1">กำลังเปิดกล้อง...</div>
+                </div>
+            </div>
+
+            <!-- Start Screen -->
+            <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm z-50 interactive transition-opacity duration-500">
+                <div class="glass-dark p-8 md:p-12 rounded-3xl max-w-2xl w-full mx-4 text-center border-t border-white/20 shadow-2xl animate-pop">
+                    <h1 class="text-4xl md:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-500 mb-4 text-stroke">Mouth-Catcher</h1>
+                    <h2 class="text-2xl font-bold text-white mb-6">ตะลุยอาณาจักรสัตว์มีกระดูกสันหลัง</h2>
+                    
+                    <div class="text-left bg-black/30 p-6 rounded-xl mb-8 space-y-4 text-sm md:text-base border border-white/10">
+                        <p class="flex items-center gap-3"><span class="text-2xl">📸</span> <strong>วิธีเล่น (WebAR):</strong> อนุญาตให้ใช้กล้อง ขยับหน้าให้ตรงกับคำตอบที่ตกลงมา แล้ว <strong>"อ้าปากกว้างๆ"</strong> เพื่อฮุบคำตอบ!</p>
+                        <p class="flex items-center gap-3"><span class="text-2xl">🖱️</span> <strong>วิธีเล่น (Fallback):</strong> หากไม่มีกล้อง ใช้เมาส์เลื่อนและ <strong>"คลิก/กด Spacebar"</strong> เพื่อฮุบแทน</p>
+                        <p class="text-cyan-300 mt-2 font-semibold text-center border-t border-white/10 pt-4">เป้าหมาย: แยกแยะลักษณะสัตว์ทั้ง 5 กลุ่มให้ถูกต้อง (ปลา, ครึ่งบกครึ่งน้ำ, เลื้อยคลาน, นก, เลี้ยงลูกด้วยนม)</p>
+                    </div>
+
+                    <button id="btn-start" class="w-full py-4 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 rounded-xl text-xl font-bold shadow-[0_0_20px_rgba(6,182,212,0.5)] transition-all transform hover:scale-105 active:scale-95">
+                        เริ่มเล่นเกม! (Start Game)
+                    </button>
+                    <p class="text-xs text-gray-400 mt-4">* ระบบประมวลผลผ่าน WebAR ในเครื่อง ไม่มีการบันทึกภาพใดๆ</p>
+                </div>
+            </div>
+
+            <!-- Pre-Game Knowledge Screen -->
+            <div id="pre-game-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md z-45 hidden interactive overflow-y-auto">
+                <div class="glass p-8 rounded-3xl max-w-3xl w-full mx-4 my-8 border-cyan-400/30 animate-pop">
+                    <h2 class="text-3xl md:text-4xl font-bold text-cyan-300 mb-6 text-center">ทบทวนความรู้ก่อนลุย!</h2>
+                    <div class="space-y-4 text-sm md:text-base text-gray-200">
+                        <p>สัตว์มีกระดูกสันหลัง (Vertebrates) คือ สัตว์ที่มีกระดูกแกนกลางลำตัว แบ่งออกเป็น 5 กลุ่ม ได้แก่:</p>
+                        <ul class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <li class="bg-white/10 p-4 rounded-xl border border-white/5">
+                                <span class="text-xl">🐟</span> <strong class="text-cyan-400">กลุ่มปลา:</strong> หายใจด้วยเหงือก มีครีบ อาศัยในน้ำ
+                            </li>
+                            <li class="bg-white/10 p-4 rounded-xl border border-white/5">
+                                <span class="text-xl">🐸</span> <strong class="text-green-400">สัตว์สะเทินน้ำสะเทินบก:</strong> ผิวหนังเปียกชื้น ตัวอ่อนอยู่ในน้ำ ตัวเต็มวัยอยู่บนบก
+                            </li>
+                            <li class="bg-white/10 p-4 rounded-xl border border-white/5">
+                                <span class="text-xl">🐢</span> <strong class="text-yellow-400">สัตว์เลื้อยคลาน:</strong> ผิวหนังแห้ง มีเกล็ด หายใจด้วยปอด
+                            </li>
+                            <li class="bg-white/10 p-4 rounded-xl border border-white/5">
+                                <span class="text-xl">🦅</span> <strong class="text-purple-400">กลุ่มนก:</strong> มีขนเป็นแผง มีปีก ปากเป็นจะงอย
+                            </li>
+                            <li class="bg-white/10 p-4 rounded-xl border border-white/5">
+                                <span class="text-xl">🐕</span> <strong class="text-rose-400">สัตว์เลี้ยงลูกด้วยน้ำนม:</strong> มีขนเป็นเส้น ออกลูกเป็นตัว (ส่วนใหญ่) และเลี้ยงลูกด้วยนม
+                            </li>
+                        </ul>
+                    </div>
+                    <button id="btn-start-actual-game" class="mt-8 w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 rounded-xl text-xl font-bold shadow-lg transition-transform hover:scale-105">
+                        เข้าใจแล้ว เริ่มลุยเลย! ➔
+                    </button>
+                </div>
+            </div>
+
+            <!-- Level Complete Screen -->
+            <div id="level-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-md z-40 hidden interactive">
+                <div class="glass p-8 rounded-3xl text-center max-w-md w-full mx-4 animate-pop border-green-400/30">
+                    <h2 class="text-4xl font-bold text-green-400 mb-2">ผ่านด่าน!</h2>
+                    <p class="text-lg mb-4" id="level-summary-text">คุณจำแนกกลุ่มปลาได้ยอดเยี่ยม</p>
+                    
+                    <!-- Extra Knowledge Box -->
+                    <div class="bg-blue-900/40 border border-blue-400/30 p-4 rounded-xl mb-6 text-left w-full mx-auto shadow-inner">
+                        <h3 class="text-blue-300 font-bold mb-2 flex items-center gap-2">💡 ความรู้เสริม</h3>
+                        <p id="level-extra-knowledge" class="text-sm text-gray-200 leading-relaxed"></p>
+                    </div>
+
+                    <div class="flex justify-center gap-4 mb-8 text-5xl" id="level-stars">
+                        <!-- Stars injected via JS -->
+                    </div>
+                    <button id="btn-next-level" class="w-full py-3 bg-green-500 hover:bg-green-400 rounded-xl text-lg font-bold shadow-lg transition-transform hover:scale-105">
+                        ลุยด่านต่อไป ➔
+                    </button>
+                </div>
+            </div>
+
+            <!-- Game Over / End Screen -->
+            <div id="end-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-lg z-50 hidden interactive">
+                <div class="glass-dark p-8 md:p-12 rounded-3xl max-w-2xl w-full mx-4 text-center border-yellow-400/30 animate-pop relative overflow-hidden">
+                    <div class="absolute inset-0 bg-gradient-to-b from-yellow-400/10 to-transparent pointer-events-none"></div>
+                    <h1 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-yellow-600 mb-2 relative z-10">Mission Complete!</h1>
+                    <h2 class="text-xl text-gray-300 mb-8 relative z-10">คุณคือนักวิทยาศาสตร์ผู้เชี่ยวชาญ</h2>
+                    
+                    <div class="grid grid-cols-2 gap-4 mb-8 relative z-10">
+                        <div class="bg-black/40 p-4 rounded-xl border border-white/10">
+                            <div class="text-sm text-gray-400">คะแนนรวม</div>
+                            <div class="text-3xl font-bold text-white" id="final-score">0</div>
+                        </div>
+                        <div class="bg-black/40 p-4 rounded-xl border border-white/10">
+                            <div class="text-sm text-gray-400">ระดับ (Rank)</div>
+                            <div class="text-3xl font-bold text-cyan-400" id="final-rank">S Rank</div>
+                        </div>
+                    </div>
+
+                    <button id="btn-restart" class="w-full py-4 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-400 hover:to-pink-500 rounded-xl text-xl font-bold shadow-[0_0_20px_rgba(168,85,247,0.5)] transition-all transform hover:scale-105">
+                        เล่นใหม่อีกครั้ง ↺
+                    </button>
+                </div>
+            </div>
+            
+            <!-- Bottom Controls (Fallback Hint) -->
+            <div id="hud-bottom" class="hidden interactive text-center pb-4 text-sm text-gray-400">
+                <span id="control-hint">ขยับหน้าเพื่อเล็ง และ อ้าปาก เพื่อฮุบคำตอบ!</span>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 1. ข้อมูลการเรียนรู้และวิเคราะห์เนื้อหา (Pedagogical Data)
+         * มาตรฐาน ว 1.3 ป.4/1 สัตว์มีกระดูกสันหลัง 5 กลุ่ม
+         */
+        const LEVEL_DATA = [
+            {
+                level: 1,
+                name: "กลุ่มปลา (Fish)",
+                instruction: "เลือกสัตว์กลุ่มปลา",
+                color: "#06b6d4", // Cyan
+                itemsNeeded: 5,
+                extraKnowledge: "รู้หรือไม่? ฉลามและกระเบนเป็นปลาที่มีกระดูกอ่อน ส่วน 'ม้าน้ำ' ก็จัดเป็นปลาชนิดหนึ่งนะ มีครีบและหายใจด้วยเหงือกเหมือนกัน!",
+                correctItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/16nRa-J2npjwyYAmE-GNarCqc_tTr1kyD', label: 'ปลา' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1SpRlxst-3Q6BW3vl4g2wvnPXiGvSMFBS', label: 'ฉลาม' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/15GPyjHWxXocilzAwAY48t11YiDRfvh6B', label: 'ปลาปักเป้า' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1M1EmpNHGoB3a3TE4eZ6OJrBVQG5kUChM', label: 'ม้าน้ำ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1A3ak_51zzFXgqs9BVYEsxTe29WC9zLTj', label: 'ปลากระเบน' }
+                ],
+                wrongItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1MiCpgcQua-hSuwmdZmy1Gw9y9o3Y4-CQ', label: 'กบ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1sSCUfbHtWVQKluDWsWunGGwlIcD5Dzu5', label: 'วาฬ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Vs1jeEI1djaIsSt0CAQG4hswTj0KGuEc', label: 'จระเข้' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/12NJK41ETdSo2WfchjKCVoqLHfQHj2rpx', label: 'เพนกวิน' }
+                ]
+            },
+            {
+                level: 2,
+                name: "กลุ่มสัตว์สะเทินน้ำสะเทินบก (Amphibians)",
+                instruction: "เลือกสัตว์สะเทินน้ำสะเทินบก",
+                color: "#22c55e", // Green
+                itemsNeeded: 5,
+                extraKnowledge: "สัตว์กลุ่มนี้ตอนเป็นตัวอ่อน (เช่น ลูกอ๊อด) จะอาศัยในน้ำและหายใจด้วยเหงือก พอโตเต็มวัยจะขึ้นมาอยู่บนบก หายใจด้วยปอดและผิวหนังที่เปียกชื้น!",
+                correctItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1MiCpgcQua-hSuwmdZmy1Gw9y9o3Y4-CQ', label: 'กบ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1LRIV3eylJCe2nbMQhs0SW56uUbTE9WpF', label: 'ซาลาแมนเดอร์' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/18WFGOUgF9j0eArCX9_827KgFqBkNmhno', label: 'อึ่งอ่าง' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1gIvSzp_9P3a_jp6G5WlgsQiIe2dYSFOv', label: 'คางคก' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1dyGgVkTPgwFkpPTGxc1x9QYAzUBELaGV', label: 'เขียด' }
+                ],
+                wrongItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/13UCm5lEiqkeNP7Alb-tBYz-h2K7eGTnz', label: 'งู' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Vs1jeEI1djaIsSt0CAQG4hswTj0KGuEc', label: 'จระเข้' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1QAtnCK62KCwM6pR4zh36wrvEApXa1oi0', label: 'เต่า' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Q1ZvzRh2-EE6IbtSyPVdwq7WRqrarkmI', label: 'แมว' }
+                ]
+            },
+            {
+                level: 3,
+                name: "กลุ่มสัตว์เลื้อยคลาน (Reptiles)",
+                instruction: "เลือกสัตว์เลื้อยคลาน",
+                color: "#eab308", // Yellow
+                itemsNeeded: 5,
+                extraKnowledge: "สัตว์เลื้อยคลานมีผิวหนังแห้งและมีเกล็ดปกคลุม 'งู' ไม่มีขาแต่ใช้กล้ามเนื้อในการเลื้อย ส่วน 'เต่า' มีกระดองแข็งที่วิวัฒนาการมาจากกระดูกซี่โครง!",
+                correctItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1QAtnCK62KCwM6pR4zh36wrvEApXa1oi0', label: 'เต่า' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Vs1jeEI1djaIsSt0CAQG4hswTj0KGuEc', label: 'จระเข้' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/13UCm5lEiqkeNP7Alb-tBYz-h2K7eGTnz', label: 'งู' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1pFYjALEvdy0id16ACel0LisMmxYuoz0Q', label: 'กิ้งก่า' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1JDiYTid86mFVFO8Y1TbOWkee5-f_69nY', label: 'จิ้งจก' }
+                ],
+                wrongItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1MiCpgcQua-hSuwmdZmy1Gw9y9o3Y4-CQ', label: 'กบ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/12NJK41ETdSo2WfchjKCVoqLHfQHj2rpx', label: 'เพนกวิน' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Hy7-TEaZ203aVTv2KekhGBrp8P3Mxxzr', label: 'ไส้เดือน' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1LRIV3eylJCe2nbMQhs0SW56uUbTE9WpF', label: 'ซาลาแมนเดอร์' }
+                ]
+            },
+            {
+                level: 4,
+                name: "กลุ่มนก (Birds)",
+                instruction: "เลือกสัตว์กลุ่มนก",
+                color: "#a855f7", // Purple
+                itemsNeeded: 5,
+                extraKnowledge: "นกทุกชนิดมีขนเป็นแผง (Feather) 'เพนกวิน' และ 'นกกระจอกเทศ' เป็นนกที่บินไม่ได้ แต่เพนกวินว่ายน้ำเก่งมาก ส่วนนกกระจอกเทศวิ่งเร็วที่สุดในโลก!",
+                correctItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1hbjusjaaEfp3rp-bvC-Shafu8FrqQHbL', label: 'อินทรี' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/12NJK41ETdSo2WfchjKCVoqLHfQHj2rpx', label: 'เพนกวิน' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1W2sPhqeWOUmdxIznNM3fE5cdLGWdkrX8', label: 'เป็ด' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1BCBMjZhPkBo35KrnwF2d4chkW9q0pSjG', label: 'นกกระจอกเทศ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1X6Zgkvky_y4ip65AzJHnmqgWKwFllho_', label: 'ไก่' }
+                ],
+                wrongItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1V5nzH4F6dALScqZRptPJc2YERNC6iHm8', label: 'ค้างคาว' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1ZUnxqAq7NhDJjeD5zDMRzMxehQzaSMzD', label: 'ผีเสื้อ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/18pL_jswxzdA46yNWOekv-PpEuW3sDahD', label: 'แมลงวัน' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1GtubScWwfV6KTpNfgrlqF6WrvgAQL9YA', label: 'กระรอกบิน' }
+                ]
+            },
+            {
+                level: 5,
+                name: "กลุ่มสัตว์เลี้ยงลูกด้วยน้ำนม (Mammals)",
+                instruction: "เลือกสัตว์เลี้ยงลูกด้วยน้ำนม",
+                color: "#f43f5e", // Rose
+                itemsNeeded: 6,
+                extraKnowledge: "'วาฬ' และ 'โลมา' ไม่ใช่ปลา แต่เป็นสัตว์เลี้ยงลูกด้วยน้ำนมที่อยู่ในน้ำ ส่วน 'ค้างคาว' คือสัตว์เลี้ยงลูกด้วยน้ำนมชนิดเดียวที่บินได้!",
+                correctItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1ozXnmYbwoT9xDI7IWqTQQrSm8916e0li', label: 'สุนัข' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1sSCUfbHtWVQKluDWsWunGGwlIcD5Dzu5', label: 'วาฬ' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1V5nzH4F6dALScqZRptPJc2YERNC6iHm8', label: 'ค้างคาว' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1ajjaE6g2dSAmG5jrhheqP7aQjyro98uc', label: 'มนุษย์' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1VFvcHNlu3vM-2SxofGrTO9ZRYDAqbxk8', label: 'โลมา' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Q1ZvzRh2-EE6IbtSyPVdwq7WRqrarkmI', label: 'แมว' }
+                ],
+                wrongItems: [
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1SpRlxst-3Q6BW3vl4g2wvnPXiGvSMFBS', label: 'ฉลาม' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/12NJK41ETdSo2WfchjKCVoqLHfQHj2rpx', label: 'เพนกวิน' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1Vs1jeEI1djaIsSt0CAQG4hswTj0KGuEc', label: 'จระเข้' },
+                    { type: 'image', content: 'https://lh3.googleusercontent.com/d/1bkoJ5oyypyjgSdDsxO0sDMxwYkUyYNBN', label: 'นกแก้ว' }
+                ]
+            }
+        ];
+
+        const imageCache = {};
+        let totalImagesToLoad = 0;
+        let imagesLoadedCount = 0;
+
+        // ระบบ Preload รูปภาพทั้งหมดก่อนเริ่มเกม
+        function preloadAllImages() {
+            const urls = new Set();
+            // ดึง URL ทั้งหมดจาก LEVEL_DATA
+            LEVEL_DATA.forEach(level => {
+                level.correctItems.forEach(item => { if (item.type === 'image') urls.add(item.content); });
+                level.wrongItems.forEach(item => { if (item.type === 'image') urls.add(item.content); });
+            });
+
+            totalImagesToLoad = urls.size;
+            const startBtn = document.getElementById('btn-start');
+            
+            // ปิดการใช้งานปุ่มจนกว่ารูปจะโหลดเสร็จ
+            if (startBtn) {
+                startBtn.disabled = true;
+                startBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                startBtn.textContent = `กำลังโหลดรูปภาพ... (0/${totalImagesToLoad})`;
+            }
+
+            urls.forEach(url => {
+                const img = new Image();
+                img.crossOrigin = "Anonymous"; // ป้องกันปัญหา CORS
+                
+                const onImageLoadOrError = () => {
+                    imagesLoadedCount++;
+                    if (startBtn) {
+                        if (imagesLoadedCount >= totalImagesToLoad) {
+                            startBtn.disabled = false;
+                            startBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                            startBtn.textContent = 'เริ่มเล่นเกม! (Start Game)';
+                        } else {
+                            startBtn.textContent = `กำลังโหลดรูปภาพ... (${imagesLoadedCount}/${totalImagesToLoad})`;
+                        }
+                    }
+                };
+
+                img.onload = onImageLoadOrError;
+                img.onerror = onImageLoadOrError; // ถึง error ก็ข้ามไปเพื่อไม่ให้ปุ่มค้าง
+                img.src = url;
+                imageCache[url] = img;
+            });
+        }
+
+        function getCachedImage(url) {
+            // คืนค่าภาพที่ถูก Preload ไว้แล้ว
+            if (!imageCache[url]) {
+                const img = new Image();
+                img.crossOrigin = "Anonymous";
+                img.src = url;
+                imageCache[url] = img;
+            }
+            return imageCache[url];
+        }
+
+        // เริ่มโหลดภาพทันทีเมื่อเปิดหน้าเว็บ
+        preloadAllImages();
+
+        /**
+         * 2. ระบบเสียง (Audio System) ใช้ Web Audio API สร้างเสียงสังเคราะห์
+         * เพื่อให้ทำงานได้บนหน้าเว็บเดี่ยวโดยไม่ต้องโหลดไฟล์ .mp3 ภายนอก
+         */
+        class SoundEngine {
+            constructor() {
+                this.ctx = null; // Initialize on first user interaction
+                this.initialized = false;
+            }
+
+            init() {
+                if (!this.initialized) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                    this.initialized = true;
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playTone(frequency, type, duration, vol = 0.1) {
+                if (!this.initialized || !this.ctx) return;
+                
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                
+                osc.type = type;
+                osc.frequency.setValueAtTime(frequency, this.ctx.currentTime);
+                
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            }
+
+            playCorrect() {
+                this.playTone(600, 'sine', 0.1, 0.1);
+                setTimeout(() => this.playTone(800, 'sine', 0.15, 0.1), 100);
+            }
+
+            playWrong() {
+                this.playTone(300, 'sawtooth', 0.2, 0.1);
+                setTimeout(() => this.playTone(250, 'sawtooth', 0.3, 0.1), 150);
+            }
+
+            playPop() {
+                this.playTone(400, 'sine', 0.05, 0.05);
+            }
+
+            playWin() {
+                const notes = [440, 554, 659, 880]; // A major chord arpeggio
+                notes.forEach((freq, i) => {
+                    setTimeout(() => this.playTone(freq, 'square', 0.2, 0.1), i * 150);
+                });
+            }
+        }
+        const sfx = new SoundEngine();
+
+        /**
+         * 3. สถานะเกมและค่าคงที่ (Game State & Config)
+         */
+        const GAME_STATE = {
+            isPlaying: false,
+            currentLevelIdx: 0,
+            score: 0,
+            combo: 0,
+            itemsCaughtInLevel: 0,
+            fallingItems: [],
+            particles: [],
+            lastTime: 0,
+            spawnTimer: 0,
+            mode: 'ar', // 'ar' or 'fallback'
+            pointer: { x: window.innerWidth / 2, y: window.innerHeight / 2, isDown: false }
+        };
+
+        const CONFIG = {
+            mouthOpenThreshold: 0.55, // Ratio (Y/X) to trigger "catch"
+            spawnIntervalMs: 1200,    // How often items drop
+            fallSpeedBase: 120,       // pixels per second
+            itemRadius: 65,           // ปรับขนาดรูปภาพให้ใหญ่ขึ้น (เดิม 40)
+            mouthRadius: 75           // ปรับขนาดความกว้างของการฮุบให้ใหญ่ตาม (เดิม 50)
+        };
+
+        // DOM Elements references
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const videoElement = document.getElementById('webcam-video');
+        
+        // Resize Canvas to fill screen
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        /**
+         * 4. ระบบตรวจจับใบหน้าและการอ้าปาก (MediaPipe & Face Tracking)
+         */
+        let faceMesh;
+        let camera;
+        let latestLandmarks = null;
+        let isMouthOpen = false;
+        let mouthCenter = { x: 0, y: 0 };
+        let fpsCounter = 0;
+        let lastFpsTime = 0;
+
+        async function initCameraAndAR() {
+            const statusEl = document.getElementById('camera-status');
+            statusEl.textContent = "กำลังโหลด AI Face Mesh...";
+            statusEl.className = "text-yellow-400 mt-1";
+
+            try {
+                // Initialize Face Mesh
+                faceMesh = new FaceMesh({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+                }});
+
+                faceMesh.setOptions({
+                    maxNumFaces: 1,
+                    refineLandmarks: true, // For better lip tracking
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                faceMesh.onResults(onFaceMeshResults);
+
+                // Initialize Camera using MediaPipe utility
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        if(GAME_STATE.isPlaying) {
+                            await faceMesh.send({image: videoElement});
+                        }
+                    },
+                    width: 640,
+                    height: 480
+                });
+
+                await camera.start();
+                statusEl.textContent = "✅ กล้องพร้อมใช้งาน (AR Mode)";
+                statusEl.className = "text-green-400 mt-1";
+                GAME_STATE.mode = 'ar';
+                document.getElementById('control-hint').innerHTML = "ขยับหน้าเพื่อเล็ง และ <strong>อ้าปาก</strong> เพื่อฮุบคำตอบ!";
+
+            } catch (err) {
+                console.warn("Camera failed, falling back to Touch/Mouse", err);
+                statusEl.textContent = "⚠️ ไม่พบกล้อง (Fallback Mode)";
+                statusEl.className = "text-red-400 mt-1";
+                GAME_STATE.mode = 'fallback';
+                document.getElementById('control-hint').innerHTML = "ใช้ <strong>เมาส์เลื่อน</strong> และ <strong>คลิก</strong> เพื่อฮุบคำตอบ!";
+            }
+        }
+
+        // Callback when MediaPipe processes a frame
+        function onFaceMeshResults(results) {
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+                latestLandmarks = landmarks;
+
+                // Calculate Mouth Aspect Ratio (MAR)
+                // Landmarks: 13 (Upper inner lip), 14 (Lower inner lip), 61 (Left corner), 291 (Right corner)
+                const topLip = landmarks[13];
+                const bottomLip = landmarks[14];
+                const leftLip = landmarks[61];
+                const rightLip = landmarks[291];
+
+                const lipHeight = Math.hypot(topLip.x - bottomLip.x, topLip.y - bottomLip.y);
+                const lipWidth = Math.hypot(leftLip.x - rightLip.x, leftLip.y - rightLip.y);
+                
+                const mar = lipHeight / lipWidth;
+                isMouthOpen = mar > CONFIG.mouthOpenThreshold;
+
+                // Calculate center of mouth for collision detection
+                // *Important: Mirror X coordinate because the video is mirrored (scaleX(-1))
+                mouthCenter = {
+                    x: (1.0 - ((topLip.x + bottomLip.x) / 2)) * canvas.width,
+                    y: ((topLip.y + bottomLip.y) / 2) * canvas.height
+                };
+            } else {
+                latestLandmarks = null;
+                isMouthOpen = false;
+            }
+        }
+
+        /**
+         * 5. ระบบควบคุมสำรอง (Fallback Input via Mouse/Touch)
+         */
+        window.addEventListener('mousemove', (e) => {
+            if (GAME_STATE.mode === 'fallback') {
+                GAME_STATE.pointer.x = e.clientX;
+                GAME_STATE.pointer.y = e.clientY;
+            }
+        });
+        window.addEventListener('touchmove', (e) => {
+            if (GAME_STATE.mode === 'fallback' && e.touches.length > 0) {
+                GAME_STATE.pointer.x = e.touches[0].clientX;
+                GAME_STATE.pointer.y = e.touches[0].clientY;
+            }
+        }, {passive: false});
+        
+        window.addEventListener('mousedown', () => { GAME_STATE.pointer.isDown = true; });
+        window.addEventListener('mouseup', () => { GAME_STATE.pointer.isDown = false; });
+        window.addEventListener('touchstart', () => { GAME_STATE.pointer.isDown = true; });
+        window.addEventListener('touchend', () => { GAME_STATE.pointer.isDown = false; });
+        window.addEventListener('keydown', (e) => { if (e.code === 'Space') GAME_STATE.pointer.isDown = true; });
+        window.addEventListener('keyup', (e) => { if (e.code === 'Space') GAME_STATE.pointer.isDown = false; });
+
+        /**
+         * 6. คลาสสำหรับสร้างวัตถุในเกม (Game Entities)
+         */
+        class FallingItem {
+            constructor(levelData) {
+                this.x = Math.random() * (canvas.width - 100) + 50;
+                this.y = -50;
+                this.radius = CONFIG.itemRadius;
+                this.speed = CONFIG.fallSpeedBase + (Math.random() * 50) + (levelData.level * 10);
+                this.active = true;
+                this.popAnim = 0;
+
+                // 60% chance for correct item, 40% for wrong
+                const isCorrect = Math.random() > 0.4;
+                this.isCorrect = isCorrect;
+                
+                const pool = isCorrect ? levelData.correctItems : levelData.wrongItems;
+                const data = pool[Math.floor(Math.random() * pool.length)];
+                
+                this.type = data.type;
+                this.content = data.content;
+                this.label = data.label; // เก็บชื่อสัตว์ไว้เผื่อใช้
+                this.color = isCorrect ? levelData.color : '#f87171'; // Red for wrong (hidden from player)
+
+                // สั่งโหลดรูปภาพไว้ล่วงหน้า
+                if (this.type === 'image') {
+                    getCachedImage(this.content);
+                }
+            }
+
+            update(dt) {
+                if (!this.active) return;
+                this.y += this.speed * dt;
+                if (this.y > canvas.height + this.radius) {
+                    this.active = false;
+                    // Reset combo if miss a correct item
+                    if (this.isCorrect) updateCombo(false);
+                }
+            }
+
+            draw(ctx) {
+                if (!this.active) return;
+                
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // Draw Bubble/Card background
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.stroke();
+
+                // กำหนดขอบเขตวงกลมสำหรับการตัดภาพ (Clipping mask)
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius - 2, 0, Math.PI * 2);
+                ctx.clip();
+
+                if (this.type === 'image') {
+                    const img = getCachedImage(this.content);
+                    if (img.complete && img.naturalWidth !== 0) {
+                        // วาดรูปภาพให้เต็มวงกลมพอดี
+                        const size = this.radius * 2;
+                        // หาอัตราส่วนภาพเพื่อไม่ให้ภาพยืดหด
+                        const scale = Math.max(size / img.width, size / img.height);
+                        const dw = img.width * scale;
+                        const dh = img.height * scale;
+                        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                    } else {
+                        // ถ้าภาพยังโหลดไม่เสร็จ ให้แสดงชื่อหรือข้อความโหลด
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.font = '12px Prompt';
+                        ctx.fillStyle = '#1e293b';
+                        ctx.fillText(this.label || 'Loading...', 0, 0);
+                    }
+                } else if (this.type === 'emoji') {
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.font = '40px Arial';
+                    ctx.fillText(this.content, 0, 5); 
+                } else {
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.font = '14px Prompt';
+                    ctx.fillStyle = '#1e293b';
+                    const words = this.content.split(' ');
+                    if(words.length > 2) {
+                        ctx.fillText(words.slice(0, 2).join(' '), 0, -8);
+                        ctx.fillText(words.slice(2).join(' '), 0, 10);
+                    } else {
+                        ctx.fillText(this.content, 0, 0);
+                    }
+                }
+
+                ctx.restore(); // ยกเลิกการตัดภาพ (Clipping)
+                ctx.restore(); // ยกเลิกการเลื่อนจุดศูนย์กลาง
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 400;
+                this.vy = (Math.random() - 0.5) * 400;
+                this.life = 1.0;
+                this.color = color;
+                this.size = Math.random() * 8 + 4;
+            }
+            update(dt) {
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+                this.life -= dt * 2; // fade out in 0.5s
+            }
+            draw(ctx) {
+                if (this.life <= 0) return;
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        /**
+         * 7. ตรรกะหลักของเกม (Game Logic)
+         */
+        
+        function spawnParticles(x, y, color, count=15) {
+            for(let i=0; i<count; i++) {
+                GAME_STATE.particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function updateScore(points) {
+            GAME_STATE.score += points;
+            document.getElementById('score-display').textContent = GAME_STATE.score;
+            
+            // Pop animation on score
+            const el = document.getElementById('score-display');
+            el.classList.remove('animate-pop');
+            void el.offsetWidth; // trigger reflow
+            el.classList.add('animate-pop');
+        }
+
+        function updateCombo(increase) {
+            const comboEl = document.getElementById('combo-display');
+            if (increase) {
+                GAME_STATE.combo++;
+                if (GAME_STATE.combo > 1) {
+                    comboEl.textContent = `Combo x${GAME_STATE.combo}!`;
+                    comboEl.style.opacity = 1;
+                    comboEl.style.color = GAME_STATE.combo > 4 ? '#fcd34d' : '#4ade80'; // Yellow if high combo
+                    comboEl.classList.add('animate-pop');
+                    setTimeout(() => comboEl.classList.remove('animate-pop'), 400);
+                }
+            } else {
+                GAME_STATE.combo = 0;
+                comboEl.style.opacity = 0;
+            }
+        }
+
+        function handleCollision() {
+            // Determine active hitbox based on mode
+            let targetX, targetY, isActionActive;
+            
+            if (GAME_STATE.mode === 'ar') {
+                targetX = mouthCenter.x;
+                targetY = mouthCenter.y;
+                isActionActive = isMouthOpen;
+            } else {
+                targetX = GAME_STATE.pointer.x;
+                targetY = GAME_STATE.pointer.y;
+                isActionActive = GAME_STATE.pointer.isDown;
+            }
+
+            // Only check if mouth is open or mouse/touch is down
+            if (!isActionActive) return;
+
+            const levelData = LEVEL_DATA[GAME_STATE.currentLevelIdx];
+
+            for (let i = GAME_STATE.fallingItems.length - 1; i >= 0; i--) {
+                const item = GAME_STATE.fallingItems[i];
+                if (!item.active) continue;
+
+                // Simple circle collision
+                const dx = targetX - item.x;
+                const dy = targetY - item.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance < CONFIG.mouthRadius + item.radius) {
+                    // CAUGHT!
+                    item.active = false;
+                    
+                    if (item.isCorrect) {
+                        // Correct Catch
+                        sfx.playCorrect();
+                        updateCombo(true);
+                        const points = 10 * (GAME_STATE.combo > 0 ? GAME_STATE.combo : 1);
+                        updateScore(points);
+                        spawnParticles(item.x, item.y, '#4ade80'); // Green
+                        
+                        GAME_STATE.itemsCaughtInLevel++;
+                        updateProgressBar();
+                        
+                        if (GAME_STATE.itemsCaughtInLevel >= levelData.itemsNeeded) {
+                            levelComplete();
+                        }
+                    } else {
+                        // Wrong Catch
+                        sfx.playWrong();
+                        updateCombo(false);
+                        updateScore(-5);
+                        spawnParticles(item.x, item.y, '#ef4444'); // Red
+                    }
+                }
+            }
+        }
+
+        function updateProgressBar() {
+            const levelData = LEVEL_DATA[GAME_STATE.currentLevelIdx];
+            const percent = (GAME_STATE.itemsCaughtInLevel / levelData.itemsNeeded) * 100;
+            document.getElementById('progress-bar').style.width = `${percent}%`;
+        }
+
+        function levelComplete() {
+            GAME_STATE.isPlaying = false;
+            sfx.playWin();
+            
+            // Show Level complete UI
+            const levelScreen = document.getElementById('level-screen');
+            const summaryText = document.getElementById('level-summary-text');
+            const extraKnowledgeText = document.getElementById('level-extra-knowledge');
+            const levelData = LEVEL_DATA[GAME_STATE.currentLevelIdx];
+            
+            summaryText.innerHTML = `เก่งมาก! คุณจำแนก <strong>${levelData.name}</strong> ได้ถูกต้อง!`;
+            extraKnowledgeText.textContent = levelData.extraKnowledge;
+            
+            // Draw 3 stars
+            let starsHTML = '';
+            for(let i=0; i<3; i++) {
+                // simple logic for stars based on combo/score (just visual flair here)
+                starsHTML += `<span class="animate-pop" style="animation-delay: ${i*0.2}s">⭐</span>`;
+            }
+            document.getElementById('level-stars').innerHTML = starsHTML;
+            
+            levelScreen.classList.remove('hidden');
+        }
+
+        function startNextLevel() {
+            document.getElementById('level-screen').classList.add('hidden');
+            GAME_STATE.currentLevelIdx++;
+            
+            if (GAME_STATE.currentLevelIdx >= LEVEL_DATA.length) {
+                showEndScreen();
+            } else {
+                initLevel(GAME_STATE.currentLevelIdx);
+                GAME_STATE.isPlaying = true;
+            }
+        }
+
+        function showEndScreen() {
+            const endScreen = document.getElementById('end-screen');
+            document.getElementById('final-score').textContent = GAME_STATE.score;
+            
+            let rank = 'C Rank';
+            if(GAME_STATE.score > 1500) rank = 'S Rank (นักบรรพชีวินวิทยา)';
+            else if(GAME_STATE.score > 1000) rank = 'A Rank (นักสัตววิทยา)';
+            else if(GAME_STATE.score > 500) rank = 'B Rank (นักสำรวจธรรมชาติ)';
+            
+            document.getElementById('final-rank').textContent = rank;
+            endScreen.classList.remove('hidden');
+        }
+
+        function initLevel(index) {
+            const levelData = LEVEL_DATA[index];
+            GAME_STATE.itemsCaughtInLevel = 0;
+            GAME_STATE.fallingItems = [];
+            GAME_STATE.combo = 0;
+            updateCombo(false);
+            updateProgressBar();
+            
+            // Update UI HUD
+            document.getElementById('level-title').textContent = `Level ${index + 1}: ${levelData.name}`;
+            document.getElementById('target-trait').textContent = levelData.instruction;
+            document.getElementById('target-trait').style.color = levelData.color;
+            document.getElementById('progress-bar').className = `h-2.5 rounded-full`;
+            document.getElementById('progress-bar').style.backgroundColor = levelData.color;
+        }
+
+        /**
+         * 8. การวาดผลและอัปเดตเฟรม (Render Loop)
+         */
+        function gameLoop(timestamp) {
+            if (!GAME_STATE.lastTime) GAME_STATE.lastTime = timestamp;
+            const dt = (timestamp - GAME_STATE.lastTime) / 1000; // Delta time in seconds
+            GAME_STATE.lastTime = timestamp;
+
+            // Calculate FPS
+            if (timestamp - lastFpsTime > 1000) {
+                document.getElementById('fps-counter').textContent = `FPS: ${Math.round(1/dt)}`;
+                lastFpsTime = timestamp;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (GAME_STATE.isPlaying) {
+                const levelData = LEVEL_DATA[GAME_STATE.currentLevelIdx];
+
+                // 1. Update & Spawn Items
+                GAME_STATE.spawnTimer -= dt * 1000;
+                if (GAME_STATE.spawnTimer <= 0) {
+                    GAME_STATE.fallingItems.push(new FallingItem(levelData));
+                    GAME_STATE.spawnTimer = CONFIG.spawnIntervalMs - (GAME_STATE.currentLevelIdx * 100); // gets faster
+                }
+
+                // 2. Process collisions
+                handleCollision();
+
+                // 3. Draw fallback cursor if needed
+                if (GAME_STATE.mode === 'fallback') {
+                    ctx.beginPath();
+                    ctx.arc(GAME_STATE.pointer.x, GAME_STATE.pointer.y, CONFIG.mouthRadius, 0, Math.PI*2);
+                    ctx.fillStyle = GAME_STATE.pointer.isDown ? 'rgba(56, 189, 248, 0.4)' : 'rgba(255, 255, 255, 0.2)';
+                    ctx.fill();
+                    ctx.strokeStyle = GAME_STATE.pointer.isDown ? '#38bdf8' : '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+
+                // 4. Draw Face Landmarks (AR Mode feedback)
+                if (GAME_STATE.mode === 'ar' && latestLandmarks) {
+                    // Draw mouth visualizer
+                    ctx.beginPath();
+                    // Just drawing a circle at the calculated center for simplicity and speed
+                    ctx.arc(mouthCenter.x, mouthCenter.y, CONFIG.mouthRadius, 0, Math.PI*2);
+                    
+                    if (isMouthOpen) {
+                        ctx.fillStyle = 'rgba(74, 222, 128, 0.3)'; // Greenish when open
+                        ctx.strokeStyle = '#4ade80';
+                        ctx.lineWidth = 4;
+                    } else {
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                        ctx.lineWidth = 2;
+                    }
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // Optional: Draw specific dots on lips to show tracking is working
+                    const drawDot = (lm, color) => {
+                        const cx = (1.0 - lm.x) * canvas.width;
+                        const cy = lm.y * canvas.height;
+                        ctx.fillStyle = color;
+                        ctx.fillRect(cx - 2, cy - 2, 4, 4);
+                    };
+                    drawDot(latestLandmarks[13], '#fbbf24'); // Top lip
+                    drawDot(latestLandmarks[14], '#fbbf24'); // Bottom lip
+                    drawDot(latestLandmarks[61], '#f87171'); // Left corner
+                    drawDot(latestLandmarks[291], '#f87171'); // Right corner
+                }
+
+                // 5. Update & Draw Items
+                for (let i = GAME_STATE.fallingItems.length - 1; i >= 0; i--) {
+                    const item = GAME_STATE.fallingItems[i];
+                    item.update(dt);
+                    item.draw(ctx);
+                    if (!item.active) {
+                        GAME_STATE.fallingItems.splice(i, 1);
+                    }
+                }
+
+                // 6. Update & Draw Particles
+                for (let i = GAME_STATE.particles.length - 1; i >= 0; i--) {
+                    const p = GAME_STATE.particles[i];
+                    p.update(dt);
+                    p.draw(ctx);
+                    if (p.life <= 0) GAME_STATE.particles.splice(i, 1);
+                }
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        /**
+         * 9. การเชื่อมต่อเหตุการณ์และเริ่มต้นระบบ (Setup Event Listeners)
+         */
+        document.getElementById('btn-start').addEventListener('click', () => {
+            // Hide start screen
+            document.getElementById('start-screen').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('start-screen').classList.add('hidden');
+                
+                // Show Pre-game knowledge screen
+                const preGameScreen = document.getElementById('pre-game-screen');
+                preGameScreen.classList.remove('hidden');
+                // trigger animation
+                const glassCard = preGameScreen.querySelector('.glass');
+                glassCard.classList.remove('animate-pop');
+                void glassCard.offsetWidth;
+                glassCard.classList.add('animate-pop');
+            }, 500);
+            
+            // Init Audio Context (must be inside user interaction)
+            sfx.init();
+            sfx.playPop();
+        });
+
+        document.getElementById('btn-start-actual-game').addEventListener('click', async () => {
+            sfx.playPop();
+            document.getElementById('pre-game-screen').classList.add('hidden');
+            
+            // Show HUD
+            document.getElementById('hud-top').classList.remove('hidden');
+            document.getElementById('hud-bottom').classList.remove('hidden');
+
+            // Init Game State
+            GAME_STATE.score = 0;
+            GAME_STATE.currentLevelIdx = 0;
+            initLevel(0);
+
+            // Start Camera & AR
+            if (!camera) {
+                await initCameraAndAR();
+            }
+            
+            GAME_STATE.isPlaying = true;
+            requestAnimationFrame(gameLoop);
+        });
+
+        document.getElementById('btn-next-level').addEventListener('click', () => {
+            sfx.playPop();
+            startNextLevel();
+        });
+
+        document.getElementById('btn-restart').addEventListener('click', () => {
+            sfx.playPop();
+            document.getElementById('end-screen').classList.add('hidden');
+            GAME_STATE.score = 0;
+            updateScore(0);
+            GAME_STATE.currentLevelIdx = 0;
+            initLevel(0);
+            GAME_STATE.isPlaying = true;
+        });
+
+    </script>
+</body>
+</html>
